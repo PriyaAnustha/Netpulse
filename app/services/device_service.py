@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from app.events import DeviceEvent, create_offline_alert, publish_event
+import structlog
+
+from app.events import (
+    DeviceEvent,
+    create_offline_alert,
+    device_id_fingerprint,
+    publish_event,
+)
 from app.models import (
     AlertResponse,
     DeviceCreate,
@@ -12,13 +19,27 @@ from app.models import (
 )
 from app.repositories.contracts import DeviceRepository
 
+logger = structlog.get_logger(__name__)
+
 
 class DeviceAlreadyExistsError(Exception):
     """Raised when registering a device ID that is already in use."""
 
+    def __init__(self, message: str, *, device_id: str | None = None) -> None:
+        super().__init__(message)
+        self.device_id = device_id
+
 
 class DeviceNotFoundError(Exception):
     """Raised when an operation references a device that does not exist."""
+
+    def __init__(self, message: str, *, device_id: str | None = None) -> None:
+        super().__init__(message)
+        self.device_id = device_id
+
+
+def _device_not_found(device_id: str) -> DeviceNotFoundError:
+    return DeviceNotFoundError("Device not found", device_id=device_id)
 
 
 class DeviceService:
@@ -56,7 +77,9 @@ class DeviceService:
     def register(self, device: DeviceCreate) -> DeviceResponse:
         """Register a device unless its identifier is already in use."""
         if self._repository.get_device(device.device_id) is not None:
-            raise DeviceAlreadyExistsError("Device already exists")
+            raise DeviceAlreadyExistsError(
+                "Device already exists", device_id=device.device_id
+            )
         created = self._repository.add_device(device)
         publish_event(
             DeviceEvent(event_type="device.created", device_id=created.device_id)
@@ -67,7 +90,7 @@ class DeviceService:
         """Return one device or raise when it is missing."""
         device = self._repository.get_device(device_id)
         if device is None:
-            raise DeviceNotFoundError("Device not found")
+            raise _device_not_found(device_id)
         return device
 
     def get_device(self, device_id: str) -> DeviceResponse:
@@ -82,7 +105,7 @@ class DeviceService:
         """Replace a device and emit its update event."""
         updated = self._repository.replace_device(device_id, device)
         if updated is None:
-            raise DeviceNotFoundError("Device not found")
+            raise _device_not_found(device_id)
         publish_event(DeviceEvent(event_type="device.updated", device_id=device_id))
         return updated
 
@@ -90,14 +113,16 @@ class DeviceService:
         """Update device status and alert on an online-to-offline transition."""
         existing = self._repository.get_device(device_id)
         if existing is None:
-            raise DeviceNotFoundError("Device not found")
+            raise _device_not_found(device_id)
 
         updated = self._repository.update_status(device_id, update)
         if updated is None:
-            raise DeviceNotFoundError("Device not found")
+            raise _device_not_found(device_id)
         if existing.status == "online" and updated.status == "offline":
             create_offline_alert(self._repository, device_id)
-        publish_event(DeviceEvent(event_type="device.updated", device_id=device_id))
+            logger.info("offline_alert_created", device_id=device_id_fingerprint(device_id))
+        if existing.status != updated.status:
+            logger.info("device_status_changed", device_id=device_id_fingerprint(device_id))
         return updated
 
     def update_device(self, device_id: str, update: StatusUpdate) -> DeviceResponse:
@@ -115,5 +140,5 @@ class DeviceService:
     def delete_device(self, device_id: str) -> None:
         """Delete a device and emit its deletion event."""
         if not self._repository.delete_device(device_id):
-            raise DeviceNotFoundError("Device not found")
+            raise _device_not_found(device_id)
         publish_event(DeviceEvent(event_type="device.deleted", device_id=device_id))

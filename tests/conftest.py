@@ -4,13 +4,14 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 import app.db.database as database
 import app.main as main_module
-from app.db.database import Base
+from app.db.database import Base, get_session
 
 
 @pytest.fixture
@@ -42,3 +43,27 @@ def isolate_app_database(
     """Prevent app startup and request dependencies from using the normal database."""
     monkeypatch.setattr(main_module, "engine", sqlite_engine)
     monkeypatch.setattr(database, "SessionLocal", sqlite_sessions)
+
+
+@pytest.fixture
+def overridden_client(
+    sqlite_sessions: sessionmaker[Session],
+) -> Iterator[TestClient]:
+    """Run requests with the route dependency overridden to use test sessions."""
+    def override_get_session() -> Iterator[Session]:
+        session = sqlite_sessions()
+        try:
+            yield session
+            session.commit()
+        except BaseException:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    main_module.app.dependency_overrides[get_session] = override_get_session
+    try:
+        with TestClient(main_module.app) as client:
+            yield client
+    finally:
+        main_module.app.dependency_overrides.clear()

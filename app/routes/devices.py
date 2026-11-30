@@ -2,9 +2,11 @@
 
 from typing import Annotated
 
+import structlog
 from fastapi import APIRouter, Depends, status
 
 from app.db.dependencies import get_device_service
+from app.events import device_id_fingerprint
 from app.models import (
     AlertResponse,
     DeviceCreate,
@@ -19,6 +21,7 @@ from app.services.probe import simulate_device_probe
 router = APIRouter(prefix="/devices", tags=["devices"])
 alerts_router = APIRouter(tags=["alerts"])
 health_router = APIRouter(tags=["health"])
+logger = structlog.get_logger(__name__)
 
 
 @router.post(
@@ -35,6 +38,9 @@ def create_device(
     device: DeviceCreate, device_service: Annotated[DeviceService, Depends(get_device_service)]
 ) -> DeviceResponse:
     """Create and return a device."""
+    logger.info(
+        "device_registration_requested", device_id=device_id_fingerprint(device.device_id)
+    )
     return device_service.register(device)
 
 
