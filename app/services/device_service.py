@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 from app.events import DeviceEvent, create_offline_alert, publish_event
-from app.models import AlertResponse, DeviceCreate, DeviceResponse, StatusUpdate
+from app.models import (
+    AlertResponse,
+    DeviceCreate,
+    DeviceResponse,
+    DeviceSummaryResponse,
+    StatusUpdate,
+)
+from app.repositories.contracts import DeviceRepository
 from app.repositories.device_repository import InMemoryDeviceRepository
 
 
@@ -18,7 +25,7 @@ class DeviceNotFoundError(Exception):
 class DeviceService:
     """Apply device business operations using the device repository."""
 
-    def __init__(self, repository: InMemoryDeviceRepository) -> None:
+    def __init__(self, repository: DeviceRepository) -> None:
         """Create a service backed by the given repository."""
         self._repository = repository
 
@@ -29,6 +36,23 @@ class DeviceService:
     def list_devices(self) -> list[DeviceResponse]:
         """Return all devices."""
         return self.list()
+
+    def get_device_summary(self) -> DeviceSummaryResponse:
+        """Return aggregate device counts and sorted unique device types."""
+        devices = self._repository.list_devices()
+        status_counts = {"online": 0, "offline": 0}
+        device_types = set()
+
+        for device in devices:
+            status_counts[device.status] += 1
+            device_types.add(device.device_type)
+
+        return DeviceSummaryResponse(
+            total_devices=len(devices),
+            online_count=status_counts["online"],
+            offline_count=status_counts["offline"],
+            device_types=sorted(device_types),
+        )
 
     def register(self, device: DeviceCreate) -> DeviceResponse:
         """Register a device unless its identifier is already in use."""

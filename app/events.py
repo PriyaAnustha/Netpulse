@@ -4,7 +4,8 @@ import logging
 from dataclasses import dataclass
 from typing import Literal
 
-from app.repositories.device_repository import InMemoryDeviceRepository
+from app.models import AlertResponse
+from app.repositories.contracts import DeviceRepository
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +30,9 @@ def publish_event(event: DeviceEvent) -> None:
 
 
 def create_offline_alert(
-    repository: InMemoryDeviceRepository, device_id: str
+    repository: DeviceRepository, device_id: str
 ) -> None:
     """Create an alert when a device transitions to offline."""
-    # TODO: Build and persist an offline alert.
-    pass
+    repository.save_alert(
+        AlertResponse(device_id=device_id, message=f"Device {device_id} is offline")
+    )

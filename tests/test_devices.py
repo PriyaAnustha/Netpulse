@@ -164,6 +164,48 @@ def test_device_crud_lifecycle() -> None:
     assert updated_response.json()["status"] == "offline"
 
 
+def test_device_summary_static_route_returns_summary_shape() -> None:
+    """Resolve the static summary route before the device ID route."""
+    response = client.get("/devices/summary")
+
+    assert response.status_code == 200
+    assert set(response.json()) == {
+        "total_devices",
+        "online_count",
+        "offline_count",
+        "device_types",
+    }
+
+
+def test_device_probe_is_simulated_and_does_not_change_device_status() -> None:
+    """Return a simulated probe result without mutating device state."""
+    payload = {
+        "device_id": "DEV-PROBE",
+        "name": "Probe router",
+        "device_type": "router",
+        "ip_address": "192.0.2.41",
+    }
+    assert client.post("/devices", json=payload).status_code == 201
+
+    response = client.get("/devices/DEV-PROBE/probe")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "device_id": "DEV-PROBE",
+        "reachable": True,
+        "simulated": True,
+    }
+    assert client.get("/devices/DEV-PROBE").json()["status"] == "online"
+
+
+def test_probe_missing_device_returns_not_found() -> None:
+    """Use the shared domain error handler when probing a missing device."""
+    response = client.get("/devices/DEV-PROBE-MISSING/probe")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Device not found"}
+
+
 def test_device_creation_validates_required_fields() -> None:
     """Reject device input with empty required values."""
     response = client.post(
@@ -184,6 +226,11 @@ def test_update_missing_device_returns_not_found() -> None:
         "/devices/DEV-99999/status", json={"status": "offline"}
     )
     assert response.status_code == 404
+    assert response.json() == {"detail": "Device not found"}
+
+    get_response = client.get("/devices/DEV-99999")
+    assert get_response.status_code == 404
+    assert get_response.json() == {"detail": "Device not found"}
 
 
 def test_device_creation_rejects_non_ipv4_and_unknown_enums() -> None:
@@ -219,4 +266,6 @@ def test_duplicate_registration_returns_conflict() -> None:
         "ip_address": "192.0.2.40",
     }
     assert client.post("/devices", json=payload).status_code == 201
-    assert client.post("/devices", json=payload).status_code == 409
+    response = client.post("/devices", json=payload)
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Device already exists"}

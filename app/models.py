@@ -52,6 +52,15 @@ class DeviceResponse(DeviceFields):
     """Device representation returned by the API."""
 
 
+class DeviceSummaryResponse(BaseModel):
+    """Aggregated counts and device types."""
+
+    total_devices: int
+    online_count: int
+    offline_count: int
+    device_types: list[DeviceType]
+
+
 class StatusUpdate(BaseModel):
     """Request body for updating a device's online status."""
 

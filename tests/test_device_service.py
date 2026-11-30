@@ -48,6 +48,48 @@ def test_register_stores_and_returns_device(
     assert repository.list_devices() == [created]
 
 
+def test_get_device_summary_for_empty_repository(
+    device_context: tuple[InMemoryDeviceRepository, DeviceService],
+) -> None:
+    """Return zero counts and no types when there are no registered devices."""
+    _, service = device_context
+
+    summary = service.get_device_summary()
+
+    assert summary.model_dump() == {
+        "total_devices": 0,
+        "online_count": 0,
+        "offline_count": 0,
+        "device_types": [],
+    }
+
+
+def test_get_device_summary_counts_statuses_and_sorts_device_types(
+    device_context: tuple[InMemoryDeviceRepository, DeviceService],
+) -> None:
+    """Summarize repository devices with unique, sorted device types."""
+    _, service = device_context
+    service.register(make_device("DEV-202"))
+    service.register(make_device("DEV-203", status="offline"))
+    service.register(
+        DeviceCreate(
+            device_id="DEV-204",
+            name="Test Switch",
+            device_type="switch",
+            ip_address="192.0.2.204",
+        )
+    )
+
+    summary = service.get_device_summary()
+
+    assert summary.model_dump() == {
+        "total_devices": 3,
+        "online_count": 2,
+        "offline_count": 1,
+        "device_types": ["router", "switch"],
+    }
+
+
 def test_register_raises_for_duplicate_id(
     device_context: tuple[InMemoryDeviceRepository, DeviceService],
 ) -> None:
@@ -98,3 +140,19 @@ def test_online_to_offline_and_repeated_offline_create_one_alert(
     service.update_status("DEV-201", StatusUpdate(status="offline"))
 
     create_alert.assert_called_once_with(repository, "DEV-201")
+
+
+def test_online_to_offline_persists_only_one_alert(
+    device_context: tuple[InMemoryDeviceRepository, DeviceService],
+) -> None:
+    """Persist one alert for an online-to-offline transition."""
+    repository, service = device_context
+    service.register(make_device())
+
+    service.update_status("DEV-201", StatusUpdate(status="offline"))
+    service.update_status("DEV-201", StatusUpdate(status="offline"))
+
+    alerts = repository.list_alerts()
+    assert len(alerts) == 1
+    assert alerts[0].device_id == "DEV-201"
+    assert alerts[0].message == "Device DEV-201 is offline"

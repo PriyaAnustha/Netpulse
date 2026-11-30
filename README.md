@@ -1,7 +1,8 @@
 # Device Management API
 
 A small FastAPI modular monolith with route, service, repository, and event
-responsibilities. Device records are stored in memory and reset on restart.
+responsibilities. Device records and alerts are stored in memory and reset
+when the application restarts.
 
 Install dependencies with `pip install -r requirements.txt`, then start the
 API from the project root:

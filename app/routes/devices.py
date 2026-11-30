@@ -1,19 +1,19 @@
 """HTTP endpoints for device management, alerts, and health."""
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 
 from app.models import (
     AlertResponse,
     DeviceCreate,
     DeviceResponse,
+    DeviceSummaryResponse,
     HealthResponse,
     StatusUpdate,
 )
 from app.services.device_service import (
-    DeviceAlreadyExistsError,
-    DeviceNotFoundError,
     device_service,
 )
+from app.services.probe import simulate_device_probe
 
 router = APIRouter(prefix="/devices", tags=["devices"])
 alerts_router = APIRouter(tags=["alerts"])
@@ -32,18 +32,26 @@ health_router = APIRouter(tags=["health"])
 )
 def create_device(device: DeviceCreate) -> DeviceResponse:
     """Create and return a device."""
-    try:
-        return device_service.register(device)
-    except DeviceAlreadyExistsError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
-        ) from exc
+    return device_service.register(device)
 
 
 @router.get("", response_model=list[DeviceResponse])
 def list_devices() -> list[DeviceResponse]:
     """Return all registered devices."""
     return device_service.list()
+
+
+@router.get("/summary", response_model=DeviceSummaryResponse)
+def get_device_summary() -> DeviceSummaryResponse:
+    """Return aggregate counts and device types for registered devices."""
+    return device_service.get_device_summary()
+
+
+@router.get("/{device_id}/probe")
+async def probe_device(device_id: str) -> dict[str, str | bool]:
+    """Return a deterministic simulated reachability result."""
+    device_service.get_device(device_id)
+    return await simulate_device_probe(device_id)
 
 
 @router.get(
@@ -55,12 +63,7 @@ def list_devices() -> list[DeviceResponse]:
 )
 def get_device(device_id: str) -> DeviceResponse:
     """Return a device by its identifier."""
-    try:
-        return device_service.get(device_id)
-    except DeviceNotFoundError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
-        ) from exc
+    return device_service.get(device_id)
 
 
 @router.patch(
@@ -72,12 +75,7 @@ def get_device(device_id: str) -> DeviceResponse:
 )
 def update_device_status(device_id: str, update: StatusUpdate) -> DeviceResponse:
     """Update a device's status."""
-    try:
-        return device_service.update_status(device_id, update)
-    except DeviceNotFoundError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
-        ) from exc
+    return device_service.update_status(device_id, update)
 
 
 @alerts_router.get("/alerts", response_model=list[AlertResponse])
