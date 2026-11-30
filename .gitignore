@@ -1,0 +1,5 @@
+/netpulse.db
+/netpulse.db-journal
+/netpulse.db-wal
+/netpulse.db-shm
+__pycache__/

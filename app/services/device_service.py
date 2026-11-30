@@ -11,7 +11,6 @@ from app.models import (
     StatusUpdate,
 )
 from app.repositories.contracts import DeviceRepository
-from app.repositories.device_repository import InMemoryDeviceRepository
 
 
 class DeviceAlreadyExistsError(Exception):
@@ -118,6 +117,3 @@ class DeviceService:
         if not self._repository.delete_device(device_id):
             raise DeviceNotFoundError("Device not found")
         publish_event(DeviceEvent(event_type="device.deleted", device_id=device_id))
-
-
-device_service = DeviceService(InMemoryDeviceRepository())
