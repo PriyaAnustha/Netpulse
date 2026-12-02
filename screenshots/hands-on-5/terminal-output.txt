@@ -1,0 +1,30 @@
+NetPulse Hands-on 5 verification
+
+python -m pytest -q
+30 passed, 1 warning in 1.66s
+
+python scripts/seed_devices.py
+Seed complete: inserted=15, skipped=0
+
+python scripts/seed_devices.py
+Seed complete: inserted=0, skipped=15
+
+After status repair:
+python scripts/seed_devices.py
+Seed complete: inserted=0, skipped=15
+
+cd frontend && npm run build
+vite v8.4.1 building client environment for production...
+17 modules transformed.
+dist/index.html 0.47 kB
+dist/assets/index-CKIkRzZ5.css 5.25 kB
+dist/assets/index-ClDPleh7.js 221.86 kB
+built successfully
+
+Live verification:
+Dashboard: http://127.0.0.1:5173/
+API: http://127.0.0.1:8000/devices
+Total records: 17
+Online: 12
+Offline: 5
+Offline filter limit 5: 5 records returned

@@ -1,29 +1,26 @@
-"""SQLite engine, declarative base, and request-scoped sessions."""
-
-from collections.abc import Iterator
+from collections.abc import Generator
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 
 class Base(DeclarativeBase):
-    """Base for database models."""
+    pass
 
 
 engine = create_engine(
     "sqlite:///./netpulse.db",
     connect_args={"check_same_thread": False},
 )
-SessionLocal = sessionmaker(bind=engine)
+SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
-def get_session() -> Iterator[Session]:
-    """Commit a successful request or roll back a failed one."""
+def get_session() -> Generator[Session, None, None]:
     session = SessionLocal()
     try:
         yield session
         session.commit()
-    except BaseException:
+    except Exception:
         session.rollback()
         raise
     finally:

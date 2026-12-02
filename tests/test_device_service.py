@@ -1,158 +1,135 @@
-"""Unit tests for device service business rules."""
-
-from collections.abc import Iterator
-from unittest.mock import Mock
+import asyncio
 
 import pytest
 
-import app.services.device_service as device_service_module
-from app.models import DeviceCreate, DeviceStatus, StatusUpdate
+from app.models import DeviceCreate
 from app.repositories.device_repository import InMemoryDeviceRepository
 from app.services.device_service import (
     DeviceAlreadyExistsError,
     DeviceNotFoundError,
     DeviceService,
 )
+from app.services.probe import simulate_device_probe
 
 
 @pytest.fixture
-def device_context() -> Iterator[tuple[InMemoryDeviceRepository, DeviceService]]:
-    """Provide fresh in-memory storage and service for each test."""
-    repository = InMemoryDeviceRepository()
-    yield repository, DeviceService(repository)
+def service() -> DeviceService:
+    return DeviceService(InMemoryDeviceRepository())
 
 
 def make_device(
-    device_id: str = "DEV-201", status: DeviceStatus = "online"
+    device_id: str = "RTR-101",
+    status: str = "online",
+    device_type: str = "router",
 ) -> DeviceCreate:
-    """Create valid device input for service tests."""
     return DeviceCreate(
         device_id=device_id,
-        name="Test Router",
-        device_type="router",
-        ip_address="192.0.2.201",
+        name="Branch Router",
+        device_type=device_type,
+        ip_address="192.168.10.1",
         status=status,
     )
 
 
-def test_register_stores_and_returns_device(
-    device_context: tuple[InMemoryDeviceRepository, DeviceService],
-) -> None:
-    """Register a device and retrieve the matching stored data."""
-    repository, service = device_context
+def test_register_device(service: DeviceService) -> None:
+    registered = service.register(make_device())
 
-    created = service.register(make_device())
-
-    assert created.device_id == "DEV-201"
-    assert service.get("DEV-201") == created
-    assert repository.list_devices() == [created]
+    assert registered.device_id == "RTR-101"
+    assert registered.status == "online"
+    assert service.get("RTR-101") == registered
 
 
-def test_get_device_summary_for_empty_repository(
-    device_context: tuple[InMemoryDeviceRepository, DeviceService],
-) -> None:
-    """Return zero counts and no types when there are no registered devices."""
-    _, service = device_context
-
-    summary = service.get_device_summary()
-
-    assert summary.model_dump() == {
-        "total_devices": 0,
-        "online_count": 0,
-        "offline_count": 0,
-        "device_types": [],
-    }
-
-
-def test_get_device_summary_counts_statuses_and_sorts_device_types(
-    device_context: tuple[InMemoryDeviceRepository, DeviceService],
-) -> None:
-    """Summarize repository devices with unique, sorted device types."""
-    _, service = device_context
-    service.register(make_device("DEV-202"))
-    service.register(make_device("DEV-203", status="offline"))
-    service.register(
-        DeviceCreate(
-            device_id="DEV-204",
-            name="Test Switch",
-            device_type="switch",
-            ip_address="192.0.2.204",
-        )
-    )
-
-    summary = service.get_device_summary()
-
-    assert summary.model_dump() == {
-        "total_devices": 3,
-        "online_count": 2,
-        "offline_count": 1,
-        "device_types": ["router", "switch"],
-    }
-
-
-def test_register_raises_for_duplicate_id(
-    device_context: tuple[InMemoryDeviceRepository, DeviceService],
-) -> None:
-    """Reject registration when the device ID is already present."""
-    _, service = device_context
+def test_duplicate_device_id_raises(service: DeviceService) -> None:
     service.register(make_device())
 
     with pytest.raises(DeviceAlreadyExistsError):
         service.register(make_device())
 
 
-def test_get_raises_for_missing_device(
-    device_context: tuple[InMemoryDeviceRepository, DeviceService],
-) -> None:
-    """Raise the service domain error when a device does not exist."""
-    _, service = device_context
-
+def test_missing_device_id_raises(service: DeviceService) -> None:
     with pytest.raises(DeviceNotFoundError):
-        service.get("UNKNOWN")
+        service.get("missing")
 
 
-def test_initial_offline_registration_does_not_create_alert(
-    device_context: tuple[InMemoryDeviceRepository, DeviceService],
-    monkeypatch: pytest.MonkeyPatch,
+def test_initial_offline_registration_creates_no_alert(
+    service: DeviceService,
 ) -> None:
-    """Do not create a transition alert for a device registered offline."""
-    _, service = device_context
-    create_alert = Mock()
-    monkeypatch.setattr(device_service_module, "create_offline_alert", create_alert)
+    service.register(make_device(status="offline"))
 
-    device = service.register(make_device(status="offline"))
-
-    assert device.status == "offline"
-    create_alert.assert_not_called()
+    assert service.list_alerts() == []
 
 
-def test_online_to_offline_and_repeated_offline_create_one_alert(
-    device_context: tuple[InMemoryDeviceRepository, DeviceService],
-    monkeypatch: pytest.MonkeyPatch,
+def test_online_to_offline_transition_creates_one_alert(
+    service: DeviceService,
 ) -> None:
-    """Call the offline alert creator once for one online-to-offline transition."""
-    repository, service = device_context
-    service.register(make_device())
-    create_alert = Mock()
-    monkeypatch.setattr(device_service_module, "create_offline_alert", create_alert)
-
-    service.update_status("DEV-201", StatusUpdate(status="offline"))
-    service.update_status("DEV-201", StatusUpdate(status="offline"))
-
-    create_alert.assert_called_once_with(repository, "DEV-201")
-
-
-def test_online_to_offline_persists_only_one_alert(
-    device_context: tuple[InMemoryDeviceRepository, DeviceService],
-) -> None:
-    """Persist one alert for an online-to-offline transition."""
-    repository, service = device_context
     service.register(make_device())
 
-    service.update_status("DEV-201", StatusUpdate(status="offline"))
-    service.update_status("DEV-201", StatusUpdate(status="offline"))
+    updated = service.update_status("RTR-101", "offline")
 
-    alerts = repository.list_alerts()
+    alerts = service.list_alerts()
+    assert updated.status == "offline"
     assert len(alerts) == 1
-    assert alerts[0].device_id == "DEV-201"
-    assert alerts[0].message == "Device DEV-201 is offline"
+    assert alerts[0].device_id == "RTR-101"
+    assert alerts[0].timestamp.tzinfo is not None
+
+
+def test_repeated_offline_updates_do_not_create_more_alerts(
+    service: DeviceService,
+) -> None:
+    service.register(make_device())
+    service.update_status("RTR-101", "offline")
+
+    service.update_status("RTR-101", "offline")
+
+    assert len(service.list_alerts()) == 1
+
+
+def test_list_searches_names_and_ip_addresses(service: DeviceService) -> None:
+    service.register(make_device("RTR-101"))
+
+    assert [device.device_id for device in service.list(search="Branch")] == [
+        "RTR-101"
+    ]
+    assert [device.device_id for device in service.list(search="192.168.10")] == [
+        "RTR-101"
+    ]
+    assert service.list(search="NoSuchDevice") == []
+
+
+def test_empty_device_summary(service: DeviceService) -> None:
+    summary = service.get_device_summary()
+
+    assert summary.total_devices == 0
+    assert summary.online_count == 0
+    assert summary.offline_count == 0
+    assert summary.device_types == []
+
+
+def test_device_summary_counts_and_sorts_types(service: DeviceService) -> None:
+    service.register(make_device("RTR-101", "online", "router"))
+    service.register(make_device("SRV-101", "offline", "server"))
+    service.register(make_device("SWT-101", "online", "switch"))
+    service.register(make_device("RTR-102", "offline", "router"))
+
+    summary = service.get_device_summary()
+
+    assert summary.total_devices == 4
+    assert summary.online_count == 2
+    assert summary.offline_count == 2
+    assert summary.device_types == ["router", "server", "switch"]
+
+
+def test_simulated_probe_result_does_not_change_device_or_alerts(
+    service: DeviceService,
+) -> None:
+    service.register(make_device())
+
+    result = asyncio.run(simulate_device_probe("RTR-101"))
+
+    assert result == {
+        "device_id": "RTR-101",
+        "reachable": True,
+        "simulated": True,
+    }
+    assert service.get_device("RTR-101").status == "online"
+    assert service.list_alerts() == []

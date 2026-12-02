@@ -1,144 +1,118 @@
-"""Business operations for device management."""
-
 from __future__ import annotations
 
 import structlog
 
-from app.events import (
-    DeviceEvent,
-    create_offline_alert,
-    device_id_fingerprint,
-    publish_event,
-)
+from app.events import create_offline_alert
 from app.models import (
     AlertResponse,
     DeviceCreate,
     DeviceResponse,
-    DeviceSummaryResponse,
-    StatusUpdate,
+    DeviceStatus,
+    DeviceSummary,
 )
 from app.repositories.contracts import DeviceRepository
 
-logger = structlog.get_logger(__name__)
-
 
 class DeviceAlreadyExistsError(Exception):
-    """Raised when registering a device ID that is already in use."""
-
-    def __init__(self, message: str, *, device_id: str | None = None) -> None:
-        super().__init__(message)
-        self.device_id = device_id
+    pass
 
 
 class DeviceNotFoundError(Exception):
-    """Raised when an operation references a device that does not exist."""
-
-    def __init__(self, message: str, *, device_id: str | None = None) -> None:
-        super().__init__(message)
-        self.device_id = device_id
-
-
-def _device_not_found(device_id: str) -> DeviceNotFoundError:
-    return DeviceNotFoundError("Device not found", device_id=device_id)
+    pass
 
 
 class DeviceService:
-    """Apply device business operations using the device repository."""
-
     def __init__(self, repository: DeviceRepository) -> None:
-        """Create a service backed by the given repository."""
         self._repository = repository
 
-    def list(self) -> list[DeviceResponse]:
-        """Return all devices."""
-        return self._repository.list_devices()
-
-    def list_devices(self) -> list[DeviceResponse]:
-        """Return all devices."""
-        return self.list()
-
-    def get_device_summary(self) -> DeviceSummaryResponse:
-        """Return aggregate device counts and sorted unique device types."""
-        devices = self._repository.list_devices()
-        status_counts = {"online": 0, "offline": 0}
-        device_types = set()
-
-        for device in devices:
-            status_counts[device.status] += 1
-            device_types.add(device.device_type)
-
-        return DeviceSummaryResponse(
-            total_devices=len(devices),
-            online_count=status_counts["online"],
-            offline_count=status_counts["offline"],
-            device_types=sorted(device_types),
-        )
-
     def register(self, device: DeviceCreate) -> DeviceResponse:
-        """Register a device unless its identifier is already in use."""
         if self._repository.get_device(device.device_id) is not None:
-            raise DeviceAlreadyExistsError(
-                "Device already exists", device_id=device.device_id
-            )
-        created = self._repository.add_device(device)
-        publish_event(
-            DeviceEvent(event_type="device.created", device_id=created.device_id)
+            raise DeviceAlreadyExistsError(device.device_id)
+        registered = self._repository.add_device(device)
+        structlog.get_logger(__name__).info(
+            "device_registered", device_id=device.device_id
         )
-        return created
+        return registered
 
-    def get(self, device_id: str) -> DeviceResponse:
-        """Return one device or raise when it is missing."""
-        device = self._repository.get_device(device_id)
-        if device is None:
-            raise _device_not_found(device_id)
-        return device
+    def list(
+        self,
+        *,
+        status: DeviceStatus | None = None,
+        device_type: str | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[DeviceResponse]:
+        devices = self._repository.list_devices()
+
+        if status is not None:
+            devices = [device for device in devices if device.status == status]
+        if device_type is not None:
+            devices = [
+                device
+                for device in devices
+                if device.device_type == device_type
+            ]
+        if search:
+            needle = search.casefold()
+            devices = [
+                device
+                for device in devices
+                if needle in device.name.casefold()
+                or needle in str(device.ip_address).casefold()
+            ]
+
+        devices.sort(key=lambda device: device.device_id)
+        if limit is None:
+            if offset is None:
+                return devices
+            limit = 50
+        start = offset or 0
+        return devices[start : start + limit]
+
+    def get_device_summary(self) -> DeviceSummary:
+        devices = self._repository.list_devices()
+        return DeviceSummary(
+            total_devices=len(devices),
+            online_count=sum(device.status == "online" for device in devices),
+            offline_count=sum(device.status == "offline" for device in devices),
+            device_types=sorted({device.device_type for device in devices}),
+        )
 
     def get_device(self, device_id: str) -> DeviceResponse:
-        """Return one device or raise when it is missing."""
-        return self.get(device_id)
+        device = self._repository.get_device(device_id)
+        if device is None:
+            raise DeviceNotFoundError(device_id)
+        return device
 
-    def create_device(self, device: DeviceCreate) -> DeviceResponse:
-        """Alias for registering a device."""
-        return self.register(device)
+    def get(self, device_id: str) -> DeviceResponse:
+        return self.get_device(device_id)
 
-    def replace_device(self, device_id: str, device: DeviceCreate) -> DeviceResponse:
-        """Replace a device and emit its update event."""
-        updated = self._repository.replace_device(device_id, device)
+    def update_status(
+        self, device_id: str, status: DeviceStatus
+    ) -> DeviceResponse:
+        current = self._repository.get_device(device_id)
+        if current is None:
+            raise DeviceNotFoundError(device_id)
+
+        updated = self._repository.update_status(device_id, status)
         if updated is None:
-            raise _device_not_found(device_id)
-        publish_event(DeviceEvent(event_type="device.updated", device_id=device_id))
-        return updated
+            raise DeviceNotFoundError(device_id)
 
-    def update_status(self, device_id: str, update: StatusUpdate) -> DeviceResponse:
-        """Update device status and alert on an online-to-offline transition."""
-        existing = self._repository.get_device(device_id)
-        if existing is None:
-            raise _device_not_found(device_id)
+        if current.status != status:
+            structlog.get_logger(__name__).info(
+                "device_status_changed",
+                device_id=device_id,
+                old_status=current.status,
+                new_status=status,
+            )
 
-        updated = self._repository.update_status(device_id, update)
-        if updated is None:
-            raise _device_not_found(device_id)
-        if existing.status == "online" and updated.status == "offline":
+        if current.status == "online" and status == "offline":
             create_offline_alert(self._repository, device_id)
-            logger.info("offline_alert_created", device_id=device_id_fingerprint(device_id))
-        if existing.status != updated.status:
-            logger.info("device_status_changed", device_id=device_id_fingerprint(device_id))
+            structlog.get_logger(__name__).info(
+                "offline_alert_created", device_id=device_id
+            )
         return updated
-
-    def update_device(self, device_id: str, update: StatusUpdate) -> DeviceResponse:
-        """Alias for updating a device's status."""
-        return self.update_status(device_id, update)
-
-    def save_alert(self, alert: AlertResponse) -> AlertResponse:
-        """Store and return an alert through the repository."""
-        return self._repository.save_alert(alert)
 
     def list_alerts(self) -> list[AlertResponse]:
-        """Return all alerts through the repository."""
         return self._repository.list_alerts()
-
-    def delete_device(self, device_id: str) -> None:
-        """Delete a device and emit its deletion event."""
-        if not self._repository.delete_device(device_id):
-            raise _device_not_found(device_id)
-        publish_event(DeviceEvent(event_type="device.deleted", device_id=device_id))

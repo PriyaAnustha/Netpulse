@@ -1,0 +1,25 @@
+NetPulse Hands-on 6 verification
+
+python -m pytest tests/ -q
+31 passed, 1 warning in 1.61s
+
+Frontend build:
+Vite 17 modules transformed
+npm run build succeeded
+
+Frontend lint:
+npm run lint succeeded with no warnings or errors
+
+Live dashboard verification:
+Before registration: 17 total, 12 online, 5 offline
+Registered: RTR-106, Chennai-Edge-Router, router, 192.168.80.10, online
+After registration: 18 total, 13 online, 5 offline
+
+Verified UI behavior:
+- Add Device form opens and submits
+- Successful registration closes form and refreshes inventory
+- Search matches Chennai name
+- Status filter shows offline devices
+- Device-type filter shows router devices
+- Combined filters satisfy search, status, and type
+- No-match search shows the empty state

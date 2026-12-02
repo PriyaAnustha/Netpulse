@@ -1,56 +1,85 @@
-# Device Management API
+# NetPulse
 
-A small FastAPI modular monolith with route, service, repository, and event
-responsibilities. Device records and alerts are stored in the local SQLite
-database `netpulse.db` and persist across application restarts. Tables are
-created on startup; each request uses a managed database session.
+NetPulse is a small, layered FastAPI device-monitoring API. It stores devices and alerts in a local SQLite database using SQLAlchemy, so records persist when the application restarts. The database file is `netpulse.db` and is ignored by Git. The app does not contact or monitor real network devices.
 
-Install dependencies and start the API from the project root:
+## Setup
 
 ```bash
+python -m venv .venv
+source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m uvicorn app.main:app --reload
 ```
 
-Open `http://127.0.0.1:8000/docs` for the interactive API documentation.
+On Windows PowerShell, activate the environment with `.venv\Scripts\Activate.ps1`.
 
-Uvicorn is the ASGI server and FastAPI is the ASGI application. ASGI supports
-async endpoints such as the simulated probe, unlike the older synchronous WSGI
-interface. The probe currently performs its synchronous SQLAlchemy lookup in
-its async route, which can block the event loop; this is a small-lab trade-off.
-For production, offload that lookup to a worker thread or use an async driver.
+The API documentation is available at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs), and the OpenAPI schema is at [http://127.0.0.1:8000/openapi.json](http://127.0.0.1:8000/openapi.json).
 
-Application events are emitted as JSON with `event`, `level`, `timestamp`, and
-`request_id` fields, plus event-specific fields. For example, a status change
-emits `device_status_changed` with a `device_id`, while `request_completed`
-includes `method`, route-template `path` (or path if unmatched), `status_code`,
-and `duration_ms`.
+## Endpoints
 
-The `request_id` identifies a single request and correlates its events; it is
-returned in the `X-Request-ID` response header. Supplied IDs must be 1-64 ASCII
-letters, digits, underscores, or hyphens; otherwise a new ID is generated.
-The `device_id` identifies a device across requests; application logs use its
-SHA-256 fingerprint rather than the raw ID. Status and alert events indicate
-that changes were staged; the request transaction can still fail before commit.
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/devices` | Register a device (201; duplicate IDs return 409) |
+| GET | `/devices` | List registered devices |
+| GET | `/devices/summary` | Count devices by status and list device types |
+| GET | `/devices/{device_id}` | Get one device (404 if missing) |
+| GET | `/devices/{device_id}/probe` | Simulate reachability for an existing device |
+| PATCH | `/devices/{device_id}/status` | Update status (404 if missing) |
+| GET | `/alerts` | List offline-transition alerts |
+| GET | `/health` | Return `{"status":"ok"}` |
 
-INFO records normal workflow and request completion, WARNING records handled
-domain errors such as missing or duplicate devices, and ERROR records
-unexpected request failures. Unexpected errors include traceback frame
-metadata without exception messages or source lines.
+Device types are `router`, `switch`, and `server`. Status values are `online` and `offline`; new devices default to `online`. IP addresses must be IPv4. Invalid request data returns 422.
 
-Redaction of known top-level sensitive field names is a last-resort safety net.
-Developers must still avoid logging whole request bodies, personal data, and
-nested sensitive structures; those are not covered by this redaction. Never
-log passwords, tokens, credentials, or connection URLs. Application request
-events exclude query strings. Uvicorn's separate access logs have their own
-format and should be configured appropriately for production.
+An alert is recorded only when an existing device changes from online to offline. Registering a device as offline, or repeating an offline update, does not create an alert.
 
-FastAPI builds `/openapi.json` from route declarations and their request and
-response Pydantic models. The models provide field schemas and examples, while
-the routes contribute paths, methods, response models, and documented status
-codes.
+## Architecture
 
-Run the API tests with `pytest`.
+- `app/routes` maps HTTP requests and domain errors to API responses.
+- `app/services` enforces device rules and coordinates repository and event behavior.
+- `app/repositories` owns the in-memory dictionaries/lists and returns model copies.
+- `app/events.py` creates and stores UTC offline-transition alerts through the repository API.
+- `app/models.py` defines validated request and response models.
+- `app/main.py` wires one shared repository into the application.
 
-Run `python -m examples.sqlite_crud_demo` to see CRUD operations against a
-temporary SQLite database without affecting `netpulse.db`.
+The repository interface keeps storage replaceable without moving persistence concerns into the service. The SQLAlchemy repository stages changes in the request-scoped session; the session dependency commits successful requests and rolls back failed ones.
+
+## Runtime Model
+
+FastAPI is the ASGI application, and Uvicorn is the ASGI server that runs it. ASGI supports async request handlers, including the simulated probe. The probe checks device existence in a synchronous FastAPI dependency, then awaits its simulated I/O without performing a synchronous database lookup on the event loop.
+
+This app uses synchronous SQLAlchemy sessions with SQLite. FastAPI runs the synchronous database dependency in its worker threadpool; the dependency scope ends before the response is sent so the transaction commits or rolls back first. WSGI is the older synchronous Python web-server interface and does not provide ASGI's async request model.
+
+## Structured Logging and Request IDs
+
+Application events are emitted as one JSON object per line with an event name, level, and ISO timestamp. Each request gets a validated `X-Request-ID` from the client or a generated ID; the same ID is returned in the response header and included in application events. Request completion events include the method, route path, status, and duration.
+
+Logs do not include request bodies or query strings. The redaction processor masks exact top-level fields named `password`, `token`, `api_key`, `authorization`, or `secret`; this is only a last-resort safeguard, not permission to log secrets, personal data, or nested request data.
+
+For example, send a request with an ID from Bash:
+
+```bash
+curl -i "http://127.0.0.1:8000/devices/RTR-101" \
+	-H "X-Request-ID: lab-trace-101"
+```
+
+Uvicorn startup and access messages remain in their normal text format; application events are JSON.
+
+## Tests
+
+Run the isolated unit and SQLite repository tests from the project root:
+
+```bash
+python -m pytest -q
+```
+
+The CRUD demonstration uses a temporary database and does not touch `netpulse.db`:
+
+```bash
+python -m examples.sqlite_crud_demo
+```
+
+## Hands-on Documentation
+
+- Review guides: [reviews/](reviews)
+- Submission screenshots: [screenshots/](screenshots)
+- React dashboard: [frontend/](frontend)

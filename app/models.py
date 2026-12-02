@@ -1,59 +1,49 @@
-"""Pydantic models for device API requests and responses."""
-
-import ipaddress
-from datetime import datetime, timezone
+from datetime import datetime
+from ipaddress import IPv4Address
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict
+
 
 DeviceType = Literal["router", "switch", "server"]
 DeviceStatus = Literal["online", "offline"]
 
 
-class DeviceFields(BaseModel):
-    """Fields shared by device creation and response models."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    device_id: str = Field(min_length=1)
-    name: str = Field(min_length=1)
-    device_type: DeviceType
-    ip_address: str
-    status: DeviceStatus = "online"
-
-    @field_validator("ip_address")
-    @classmethod
-    def validate_ipv4(cls, value: str) -> str:
-        """Reject values that are not valid IPv4 addresses."""
-        ipaddress.IPv4Address(value)
-        return value
-
-
-class DeviceCreate(DeviceFields):
-    """Request body used to register a device."""
-
+class DeviceCreate(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
         json_schema_extra={
             "examples": [
                 {
-                    "device_id": "DEV-101",
-                    "name": "blr-router-01",
+                    "device_id": "RTR-101",
+                    "name": "Branch Router",
                     "device_type": "router",
-                    "ip_address": "192.0.2.10",
+                    "ip_address": "192.168.10.1",
                     "status": "online",
                 }
             ]
         },
     )
 
+    device_id: str
+    name: str
+    device_type: DeviceType
+    ip_address: IPv4Address
+    status: DeviceStatus = "online"
 
-class DeviceResponse(DeviceFields):
-    """Device representation returned by the API."""
+
+class DeviceResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    device_id: str
+    name: str
+    device_type: DeviceType
+    ip_address: IPv4Address
+    status: DeviceStatus
 
 
-class DeviceSummaryResponse(BaseModel):
-    """Aggregated counts and device types."""
+class DeviceSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
     total_devices: int
     online_count: int
@@ -61,9 +51,15 @@ class DeviceSummaryResponse(BaseModel):
     device_types: list[DeviceType]
 
 
-class StatusUpdate(BaseModel):
-    """Request body for updating a device's online status."""
+class DeviceProbeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
+    device_id: str
+    reachable: bool
+    simulated: bool
+
+
+class StatusUpdate(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
         json_schema_extra={"examples": [{"status": "offline"}]},
@@ -73,14 +69,8 @@ class StatusUpdate(BaseModel):
 
 
 class AlertResponse(BaseModel):
-    """Alert associated with a device."""
+    model_config = ConfigDict(extra="forbid")
 
     device_id: str
     message: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-
-
-class HealthResponse(BaseModel):
-    """Health-check response."""
-
-    status: Literal["ok"]
+    timestamp: datetime

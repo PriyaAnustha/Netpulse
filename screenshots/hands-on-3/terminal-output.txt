@@ -1,0 +1,17 @@
+Capstone Hands-on 3 verification
+Date: 2026-11-30
+
+Command: python -m pytest -q
+.......................                                                  [100%]
+23 passed in 1.09s
+
+Command: python -m examples.sqlite_crud_demo
+CREATE: registered DEMO-101
+READ: found DEMO-101 with status online
+UPDATE: changed DEMO-101 to offline
+DELETE: removed DEMO-101 from the temporary database
+
+NetPulse database after tests/demo: 2 devices, 1 alerts
+Git ignore check: netpulse.db is ignored
+
+Hands-on 3 commit: 4d7e24c Capstone Hands-on 3: SQLite persistence and runtime

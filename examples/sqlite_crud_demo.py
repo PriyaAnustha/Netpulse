@@ -1,54 +1,54 @@
-"""Demonstrate CRUD using an isolated temporary SQLite database."""
-
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
+from app.db.database import Base
 from app.db.models import DeviceRow
+from app.models import DeviceCreate
+from app.repositories.sqlalchemy_device_repository import SQLAlchemyDeviceRepository
 
 
 def main() -> None:
-    """Create, read, update, and delete a sample device."""
-    with TemporaryDirectory() as directory:
-        database_path = Path(directory) / "crud-demo.db"
-        engine = create_engine(f"sqlite:///{database_path}")
-        try:
-            DeviceRow.__table__.create(engine)
-            with Session(engine) as session:
-                device = DeviceRow(
-                    device_id="DEMO-1",
-                    name="Demo router",
+    with TemporaryDirectory(prefix="netpulse-crud-") as temporary_directory:
+        database_path = Path(temporary_directory) / "crud-demo.db"
+        engine = create_engine(
+            f"sqlite:///{database_path}",
+            connect_args={"check_same_thread": False},
+        )
+        Base.metadata.create_all(bind=engine)
+
+        with Session(engine) as session:
+            repository = SQLAlchemyDeviceRepository(session)
+            created = repository.add_device(
+                DeviceCreate(
+                    device_id="DEMO-101",
+                    name="CRUD Demo Router",
                     device_type="router",
-                    ip_address="192.0.2.1",
+                    ip_address="192.168.20.1",
                     status="online",
                 )
-                session.add(device)
-                session.commit()
-                print("Create: added DEMO-1 with status online.")
+            )
+            session.commit()
+            print(f"CREATE: registered {created.device_id}")
 
-                device = session.scalar(
-                    select(DeviceRow).where(DeviceRow.device_id == "DEMO-1")
-                )
-                if device is None:
-                    raise RuntimeError("The created device could not be read.")
-                print(f"Read: found {device.device_id} with status {device.status}.")
+            device = repository.get_device("DEMO-101")
+            print(f"READ: found {device.device_id} with status {device.status}")
 
-                device.status = "offline"
-                session.commit()
-                print(f"Update: changed {device.device_id} to {device.status}.")
+            updated = repository.update_status("DEMO-101", "offline")
+            session.commit()
+            print(f"UPDATE: changed {updated.device_id} to {updated.status}")
 
-                session.delete(device)
-                session.commit()
-                remaining = session.scalar(
-                    select(DeviceRow).where(DeviceRow.device_id == "DEMO-1")
-                )
-                if remaining is not None:
-                    raise RuntimeError("The sample device was not deleted.")
-                print("Delete: removed DEMO-1 from the temporary database.")
-        finally:
-            engine.dispose()
+            row = session.scalar(
+                select(DeviceRow).where(DeviceRow.device_id == "DEMO-101")
+            )
+            if row is not None:
+                session.delete(row)
+            session.commit()
+            print("DELETE: removed DEMO-101 from the temporary database")
+
+        engine.dispose()
 
 
 if __name__ == "__main__":

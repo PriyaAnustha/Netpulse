@@ -1,5 +1,7 @@
-/netpulse.db
-/netpulse.db-journal
-/netpulse.db-wal
-/netpulse.db-shm
+.venv/
+netpulse.db
 __pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/

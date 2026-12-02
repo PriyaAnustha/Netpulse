@@ -1,0 +1,14 @@
+Hands-on 2 verification
+Date: 2026-11-30
+
+Command: python -m pytest -q
+.............                                                            [100%]
+13 passed in 0.55s
+
+Command: python -m examples.async_probe_demo
+Sequential results: [{'device_id': 'RTR-101', 'reachable': True, 'simulated': True}, {'device_id': 'SWT-201', 'reachable': True, 'simulated': True}, {'device_id': 'SRV-301', 'reachable': True, 'simulated': True}]
+Sequential elapsed: 0.601 seconds
+Concurrent results: [{'device_id': 'RTR-101', 'reachable': True, 'simulated': True}, {'device_id': 'SWT-201', 'reachable': True, 'simulated': True}, {'device_id': 'SRV-301', 'reachable': True, 'simulated': True}]
+Concurrent elapsed: 0.200 seconds
+
+Hands-on 2 implementation commit: b918661

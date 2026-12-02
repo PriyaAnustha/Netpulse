@@ -1,1 +1,0 @@
-"""Device management application package."""
